@@ -11,24 +11,81 @@
       <header class="hero">
         <div>
           <p class="eyebrow">Secure Document Sharing</p>
-          <h1>Create, import, share, and protect documents with a single link.</h1>
+          <h1>Owners and visitors sign in first, then documents move securely.</h1>
           <p class="hero-copy">
-            Owners can choose open access or restricted requests, then decide whether downloads need a password.
+            Owner accounts create protected share links. Visitor accounts request access, open shared files, and download with the right passkey.
           </p>
         </div>
         <div class="hero-card">
           <p>Flow</p>
           <ol>
-            <li>Create or import a document</li>
-            <li>Choose access and download protection</li>
-            <li>Generate a share link</li>
-            <li>Visitors open, request, and download</li>
+            <li>Sign up as owner or visitor</li>
+            <li>Owners create or import a document</li>
+            <li>Visitors open the link and request access if needed</li>
+            <li>Downloads can still require a password</li>
           </ol>
         </div>
       </header>
 
+      <section class="panel auth-panel">
+        <div class="section-title">
+          <h2>Account Access</h2>
+          <span>Choose your role and continue</span>
+        </div>
+
+        <div class="grid two auth-layout">
+          <div class="stack">
+            <div class="mode-switch" id="role-switch">
+              <button type="button" class="mode-btn active" data-role="owner">Owner</button>
+              <button type="button" class="mode-btn" data-role="visitor">Visitor</button>
+            </div>
+
+            <div class="mode-switch" id="auth-switch">
+              <button type="button" class="mode-btn active" data-auth-mode="signup">Sign Up</button>
+              <button type="button" class="mode-btn" data-auth-mode="login">Log In</button>
+            </div>
+
+            <form id="auth-form" class="stack">
+              <label id="name-wrap">
+                Full name
+                <input type="text" id="auth-name" placeholder="Joshva" />
+              </label>
+
+              <label>
+                Email
+                <input type="email" id="auth-email" placeholder="you@example.com" required />
+              </label>
+
+              <label>
+                Password
+                <input type="password" id="auth-password" placeholder="Minimum 6 characters" required />
+              </label>
+
+              <button class="primary-btn" type="submit" id="auth-submit-btn">Create Account</button>
+            </form>
+            <div id="auth-message" class="result hidden"></div>
+          </div>
+
+          <div class="auth-status-card">
+            <strong id="session-heading">No active session</strong>
+            <p id="session-copy" class="meta">
+              Sign up or log in to unlock the owner dashboard or visitor document access.
+            </p>
+            <div id="session-user-card" class="hidden stack">
+              <div class="badge-row">
+                <span class="badge" id="session-role-badge"></span>
+                <span class="badge warn" id="session-email-badge"></span>
+              </div>
+              <div class="action-row">
+                <button type="button" class="ghost-btn" id="logout-btn">Log Out</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <main class="layout">
-        <section class="panel owner-panel">
+        <section class="panel owner-panel hidden" id="owner-panel">
           <div class="section-title">
             <h2>Owner Dashboard</h2>
             <span>Create a new document link</span>
@@ -70,11 +127,11 @@
                 <legend>Who can access the link?</legend>
                 <label class="option-card">
                   <input type="radio" name="accessType" value="anyone" checked />
-                  <span>Anyone with the link can open directly</span>
+                  <span>Anyone with the link can open directly after login</span>
                 </label>
                 <label class="option-card">
                   <input type="radio" name="accessType" value="restricted" />
-                  <span>Visitors must enter email and request access</span>
+                  <span>Visitors must request access from the owner</span>
                 </label>
               </fieldset>
 
@@ -102,21 +159,21 @@
           <div id="owner-result" class="result hidden"></div>
         </section>
 
-        <section class="panel visitor-panel">
+        <section class="panel visitor-panel" id="visitor-panel">
           <div class="section-title">
             <h2>Shared Document</h2>
-            <span>Opens automatically when a document link is used</span>
+            <span>Visitors need a visitor account to continue</span>
           </div>
 
           <div id="visitor-empty" class="empty-state">
-            Open a generated link to view the shared document experience here.
+            Open a generated link and log in with a visitor account to continue.
           </div>
 
           <div id="visitor-card" class="hidden stack"></div>
         </section>
       </main>
 
-      <section class="panel requests-panel">
+      <section class="panel requests-panel hidden" id="requests-panel">
         <div class="section-title">
           <h2>Owner Access Requests</h2>
           <span>Restricted document requests appear here</span>
@@ -127,4 +184,4 @@
 
     <script src="/public/app.js"></script>
   </body>
-  </html>
+</html>

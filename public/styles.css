@@ -107,6 +107,33 @@ body {
   gap: 24px;
 }
 
+.auth-panel {
+  margin-bottom: 24px;
+}
+
+.auth-layout {
+  align-items: stretch;
+}
+
+.auth-status-card {
+  display: grid;
+  gap: 14px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.68);
+}
+
+.auth-status-card strong {
+  font-size: 1.1rem;
+}
+
+.auth-status-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .panel {
   padding: 24px;
 }

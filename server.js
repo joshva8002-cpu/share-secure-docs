@@ -8,30 +8,131 @@ const PUBLIC_DIR = path.join(ROOT, "public");
 const DATA_DIR = path.join(ROOT, "data");
 const DB_PATH = path.join(DATA_DIR, "db.json");
 const PORT = process.env.PORT || 3000;
+const SESSION_COOKIE = "docgate_session";
+const SESSION_DURATION_MS = 1000 * 60 * 60 * 24 * 7;
 
 ensureDataStore();
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+  const db = getDb();
+  const session = getSessionFromRequest(req, db);
+  const currentUser = session ? db.users.find((user) => user.id === session.userId) : null;
 
   if (req.method === "GET" && (url.pathname === "/" || url.pathname.startsWith("/public/"))) {
     return serveStatic(url.pathname === "/" ? "/index.html" : url.pathname.replace("/public", ""), res);
   }
 
+  if (req.method === "GET" && url.pathname === "/api/auth/me") {
+    return sendJson(res, 200, { user: currentUser ? toSafeUser(currentUser) : null });
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/auth/signup") {
+    const body = await readBody(req, res);
+    if (!body) {
+      return;
+    }
+
+    const role = body.role === "owner" ? "owner" : "visitor";
+    const name = (body.name || "").trim();
+    const email = (body.email || "").trim().toLowerCase();
+    const password = body.password || "";
+
+    if (!name || !email || !password) {
+      return sendJson(res, 400, { error: "Name, email, and password are required." });
+    }
+
+    if (!isValidEmail(email)) {
+      return sendJson(res, 400, { error: "Enter a valid email address." });
+    }
+
+    if (password.length < 6) {
+      return sendJson(res, 400, { error: "Password must be at least 6 characters." });
+    }
+
+    if (db.users.some((user) => user.email === email)) {
+      return sendJson(res, 409, { error: "An account already exists for this email." });
+    }
+
+    const user = {
+      id: crypto.randomUUID(),
+      role,
+      name,
+      email,
+      passwordHash: hashValue(password),
+      createdAt: new Date().toISOString()
+    };
+
+    db.users.unshift(user);
+    const newSession = createSession(db, user.id);
+    saveDb(db);
+    setSessionCookie(res, newSession.id);
+    return sendJson(res, 201, { user: toSafeUser(user) });
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/auth/login") {
+    const body = await readBody(req, res);
+    if (!body) {
+      return;
+    }
+
+    const email = (body.email || "").trim().toLowerCase();
+    const password = body.password || "";
+    const role = body.role === "owner" ? "owner" : "visitor";
+    const user = db.users.find((item) => item.email === email && item.role === role);
+
+    if (!user || user.passwordHash !== hashValue(password)) {
+      return sendJson(res, 401, { error: "Invalid login credentials." });
+    }
+
+    const newSession = createSession(db, user.id);
+    saveDb(db);
+    setSessionCookie(res, newSession.id);
+    return sendJson(res, 200, { user: toSafeUser(user) });
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/auth/logout") {
+    if (session) {
+      db.sessions = db.sessions.filter((item) => item.id !== session.id);
+      saveDb(db);
+    }
+
+    clearSessionCookie(res);
+    return sendJson(res, 200, { success: true });
+  }
+
   if (req.method === "GET" && url.pathname === "/api/documents") {
-    const db = getDb();
+    requireUser(currentUser, res);
+    if (!currentUser) {
+      return;
+    }
+
+    if (currentUser.role !== "owner") {
+      return sendJson(res, 200, {
+        documents: [],
+        requests: []
+      });
+    }
+
+    const ownerDocuments = db.documents.filter((document) => document.ownerId === currentUser.id);
+    const ownerDocumentIds = new Set(ownerDocuments.map((document) => document.id));
+    const ownerRequests = db.requests.filter((request) => ownerDocumentIds.has(request.documentId));
+
     return sendJson(res, 200, {
-      documents: db.documents.map(toSafeDocument),
-      requests: db.requests
+      documents: ownerDocuments.map(toSafeDocument),
+      requests: ownerRequests
     });
   }
 
   if (req.method === "GET" && url.pathname === "/api/access-status") {
+    requireUser(currentUser, res);
+    if (!currentUser) {
+      return;
+    }
+
     const documentId = url.searchParams.get("documentId");
-    const email = (url.searchParams.get("email") || "").trim().toLowerCase();
-    const db = getDb();
     const request = db.requests.find(
-      (item) => item.documentId === documentId && item.email.toLowerCase() === email
+      (item) => item.documentId === documentId && item.email === currentUser.email
     );
     return sendJson(res, 200, { status: request?.status || "none" });
   }
@@ -39,15 +140,14 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && url.pathname.startsWith("/api/documents/")) {
     const id = url.pathname.split("/")[3];
     const action = url.pathname.split("/")[4];
-    const doc = getDb().documents.find((item) => item.id === id);
+    const doc = db.documents.find((item) => item.id === id);
     if (!doc) {
       return sendJson(res, 404, { error: "Document not found" });
     }
 
     if (action === "content") {
-      const email = (url.searchParams.get("email") || "").trim().toLowerCase();
-      if (doc.accessType === "restricted" && !hasApprovedAccess(getDb(), id, email)) {
-        return sendJson(res, 403, { error: "Approved access is required to view this document" });
+      if (!canAccessDocument(db, doc, currentUser)) {
+        return sendJson(res, 403, { error: "Login with the correct account and get approval to view this document." });
       }
 
       return sendJson(res, 200, {
@@ -57,20 +157,22 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    return sendJson(res, 200, toSafeDocument(doc));
+    return sendJson(res, 200, {
+      ...toSafeDocument(doc),
+      ownerName: doc.ownerName || "Owner"
+    });
   }
 
   if (req.method === "GET" && url.pathname.startsWith("/api/download/")) {
     const id = url.pathname.split("/")[3];
     const password = url.searchParams.get("password") || "";
-    const email = (url.searchParams.get("email") || "").trim().toLowerCase();
-    const doc = getDb().documents.find((item) => item.id === id);
+    const doc = db.documents.find((item) => item.id === id);
     if (!doc) {
       return sendJson(res, 404, { error: "Document not found" });
     }
 
-    if (doc.accessType === "restricted" && !hasApprovedAccess(getDb(), id, email)) {
-      return sendJson(res, 403, { error: "Approved access is required before downloading" });
+    if (!canAccessDocument(db, doc, currentUser)) {
+      return sendJson(res, 403, { error: "Login with an approved account before downloading." });
     }
 
     if (doc.passwordHash && hashValue(password) !== doc.passwordHash) {
@@ -86,6 +188,11 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "POST" && url.pathname === "/api/documents") {
+    requireRole(currentUser, "owner", res);
+    if (!currentUser || currentUser.role !== "owner") {
+      return;
+    }
+
     const body = await readBody(req, res);
     if (!body) {
       return;
@@ -94,6 +201,8 @@ const server = http.createServer(async (req, res) => {
     const id = crypto.randomUUID();
     const document = {
       id,
+      ownerId: currentUser.id,
+      ownerName: currentUser.name,
       title: body.title?.trim() || "Untitled Document",
       description: body.description?.trim() || "",
       accessType: body.accessType === "restricted" ? "restricted" : "anyone",
@@ -109,82 +218,100 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 400, { error: "Document content is required" });
     }
 
-    const db = getDb();
     db.documents.unshift(document);
     saveDb(db);
 
     return sendJson(res, 201, {
       id,
       shareLink: `${getBaseUrl(req)}/?doc=${id}`,
-      document
+      document: toSafeDocument(document)
     });
   }
 
   if (req.method === "POST" && url.pathname === "/api/requests") {
+    requireRole(currentUser, "visitor", res);
+    if (!currentUser || currentUser.role !== "visitor") {
+      return;
+    }
+
     const body = await readBody(req, res);
     if (!body) {
       return;
     }
 
-    if (!body.documentId || !body.email) {
-      return sendJson(res, 400, { error: "Document id and email are required" });
+    if (!body.documentId) {
+      return sendJson(res, 400, { error: "Document id is required" });
     }
 
-    const db = getDb();
     const doc = db.documents.find((item) => item.id === body.documentId);
     if (!doc) {
       return sendJson(res, 404, { error: "Document not found" });
     }
 
-    const normalizedEmail = body.email.trim().toLowerCase();
+    if (doc.ownerId === currentUser.id) {
+      return sendJson(res, 400, { error: "Owners do not need to request access to their own document." });
+    }
+
+    const normalizedEmail = currentUser.email;
     const existingRequest = db.requests.find(
-      (item) => item.documentId === body.documentId && item.email.toLowerCase() === normalizedEmail
+      (item) => item.documentId === body.documentId && item.email === normalizedEmail
     );
 
     if (existingRequest) {
       if (existingRequest.status === "approved") {
-        return sendJson(res, 200, { message: "Access already approved for this email" });
+        return sendJson(res, 200, { message: "Access already approved for your account." });
       }
 
       if (existingRequest.status === "pending") {
-        return sendJson(res, 200, { message: "Access request is already pending owner approval" });
+        return sendJson(res, 200, { message: "Access request is already pending owner approval." });
       }
 
       existingRequest.status = "pending";
       existingRequest.createdAt = new Date().toISOString();
       saveDb(db);
-      return sendJson(res, 200, { message: "Access request resubmitted to owner" });
+      return sendJson(res, 200, { message: "Access request resubmitted to owner." });
     }
 
     db.requests.unshift({
       id: crypto.randomUUID(),
       documentId: body.documentId,
       documentTitle: doc.title,
+      ownerId: doc.ownerId,
       email: normalizedEmail,
+      requesterName: currentUser.name,
       status: "pending",
       createdAt: new Date().toISOString()
     });
     saveDb(db);
 
-    return sendJson(res, 201, { message: "Access request submitted to owner" });
+    return sendJson(res, 201, { message: "Access request submitted to owner." });
   }
 
   if (req.method === "PATCH" && url.pathname.startsWith("/api/requests/")) {
+    requireRole(currentUser, "owner", res);
+    if (!currentUser || currentUser.role !== "owner") {
+      return;
+    }
+
     const id = url.pathname.split("/")[3];
     const body = await readBody(req, res);
     if (!body) {
       return;
     }
 
-    const db = getDb();
-    const request = db.requests.find((item) => item.id === id);
-    if (!request) {
+    const requestItem = db.requests.find((item) => item.id === id);
+    if (!requestItem) {
       return sendJson(res, 404, { error: "Request not found" });
     }
 
-    request.status = body.status === "approved" ? "approved" : "rejected";
+    const doc = db.documents.find((item) => item.id === requestItem.documentId);
+    if (!doc || doc.ownerId !== currentUser.id) {
+      return sendJson(res, 403, { error: "You can only manage requests for your own documents." });
+    }
+
+    requestItem.status = body.status === "approved" ? "approved" : "rejected";
     saveDb(db);
-    return sendJson(res, 200, { message: "Request updated", request });
+    return sendJson(res, 200, { message: "Request updated", request: requestItem });
   }
 
   sendJson(res, 404, { error: "Route not found" });
@@ -199,12 +326,68 @@ function ensureDataStore() {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
 
-  if (!fs.existsSync(DB_PATH)) {
-    saveDb({ documents: [], requests: [] });
-  }
-
   if (!fs.existsSync(PUBLIC_DIR)) {
     fs.mkdirSync(PUBLIC_DIR, { recursive: true });
+  }
+
+  if (!fs.existsSync(DB_PATH)) {
+    saveDb({ users: [], sessions: [], documents: [], requests: [] });
+    return;
+  }
+
+  const db = JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
+  let changed = false;
+
+  if (!Array.isArray(db.users)) {
+    db.users = [];
+    changed = true;
+  }
+
+  if (!Array.isArray(db.sessions)) {
+    db.sessions = [];
+    changed = true;
+  }
+
+  if (!Array.isArray(db.documents)) {
+    db.documents = [];
+    changed = true;
+  }
+
+  if (!Array.isArray(db.requests)) {
+    db.requests = [];
+    changed = true;
+  }
+
+  db.documents = db.documents.map((document) => {
+    const nextDocument = {
+      ownerId: document.ownerId || "",
+      ownerName: document.ownerName || "Owner",
+      ...document
+    };
+
+    if (!document.ownerId || !document.ownerName) {
+      changed = true;
+    }
+
+    return nextDocument;
+  });
+
+  db.requests = db.requests.map((requestItem) => {
+    const nextRequest = {
+      ownerId: requestItem.ownerId || "",
+      requesterName: requestItem.requesterName || "",
+      ...requestItem
+    };
+
+    if (!requestItem.ownerId || !requestItem.requesterName) {
+      changed = true;
+    }
+
+    return nextRequest;
+  });
+
+  if (changed) {
+    saveDb(db);
   }
 }
 
@@ -222,19 +405,6 @@ function hashValue(value) {
 
 function sanitizeFileName(name) {
   return name.replace(/[^a-zA-Z0-9._-]/g, "_");
-}
-
-function hasApprovedAccess(db, documentId, email) {
-  if (!email) {
-    return false;
-  }
-
-  return db.requests.some(
-    (item) =>
-      item.documentId === documentId &&
-      item.email.toLowerCase() === email &&
-      item.status === "approved"
-  );
 }
 
 function buildPreview(doc) {
@@ -270,6 +440,8 @@ function buildPreview(doc) {
 function toSafeDocument(doc) {
   return {
     id: doc.id,
+    ownerId: doc.ownerId,
+    ownerName: doc.ownerName,
     title: doc.title,
     description: doc.description,
     accessType: doc.accessType,
@@ -279,6 +451,113 @@ function toSafeDocument(doc) {
     createdAt: doc.createdAt,
     hasPassword: Boolean(doc.passwordHash)
   };
+}
+
+function toSafeUser(user) {
+  return {
+    id: user.id,
+    role: user.role,
+    name: user.name,
+    email: user.email,
+    createdAt: user.createdAt
+  };
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie || "";
+  return header.split(";").reduce((cookies, item) => {
+    const [rawKey, ...rest] = item.trim().split("=");
+    if (!rawKey) {
+      return cookies;
+    }
+
+    cookies[rawKey] = decodeURIComponent(rest.join("="));
+    return cookies;
+  }, {});
+}
+
+function getSessionFromRequest(req, db) {
+  const cookies = parseCookies(req);
+  const sessionId = cookies[SESSION_COOKIE];
+  if (!sessionId) {
+    return null;
+  }
+
+  const now = Date.now();
+  const activeSessions = db.sessions.filter((item) => new Date(item.expiresAt).getTime() > now);
+  if (activeSessions.length !== db.sessions.length) {
+    db.sessions = activeSessions;
+    saveDb(db);
+  }
+
+  return activeSessions.find((item) => item.id === sessionId) || null;
+}
+
+function createSession(db, userId) {
+  db.sessions = db.sessions.filter((item) => item.userId !== userId);
+  const session = {
+    id: crypto.randomUUID(),
+    userId,
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + SESSION_DURATION_MS).toISOString()
+  };
+  db.sessions.unshift(session);
+  return session;
+}
+
+function setSessionCookie(res, sessionId) {
+  res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${sessionId}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
+}
+
+function clearSessionCookie(res) {
+  res.setHeader("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
+function isValidEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function requireUser(user, res) {
+  if (!user) {
+    sendJson(res, 401, { error: "Please sign up or log in to continue." });
+  }
+}
+
+function requireRole(user, role, res) {
+  if (!user) {
+    sendJson(res, 401, { error: "Please sign up or log in to continue." });
+    return;
+  }
+
+  if (user.role !== role) {
+    sendJson(res, 403, { error: `This action is only available for ${role} accounts.` });
+  }
+}
+
+function canAccessDocument(db, doc, currentUser) {
+  if (!currentUser) {
+    return false;
+  }
+
+  if (doc.ownerId === currentUser.id) {
+    return true;
+  }
+
+  if (doc.accessType === "anyone") {
+    return currentUser.role === "visitor" || currentUser.role === "owner";
+  }
+
+  return hasApprovedAccess(db, doc.id, currentUser.email);
+}
+
+function hasApprovedAccess(db, documentId, email) {
+  if (!email) {
+    return false;
+  }
+
+  return db.requests.some(
+    (item) => item.documentId === documentId && item.email === email && item.status === "approved"
+  );
 }
 
 function serveStatic(filePath, res) {
@@ -300,7 +579,10 @@ function serveStatic(filePath, res) {
 }
 
 function sendJson(res, status, payload) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  if (!res.getHeader("Content-Type")) {
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+  }
+  res.writeHead(status);
   res.end(JSON.stringify(payload));
 }
 

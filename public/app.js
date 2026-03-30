@@ -2,38 +2,76 @@ const state = {
   mode: "write",
   importedFile: null,
   activeDocumentId: new URLSearchParams(window.location.search).get("doc"),
-  approvedEmail: "",
-  activeDocumentMeta: null
+  activeDocumentMeta: null,
+  authRole: "owner",
+  authMode: "signup",
+  currentUser: null
 };
 
+const authForm = document.getElementById("auth-form");
+const authMessage = document.getElementById("auth-message");
+const authSubmitBtn = document.getElementById("auth-submit-btn");
+const nameWrap = document.getElementById("name-wrap");
+const sessionHeading = document.getElementById("session-heading");
+const sessionCopy = document.getElementById("session-copy");
+const sessionUserCard = document.getElementById("session-user-card");
+const sessionRoleBadge = document.getElementById("session-role-badge");
+const sessionEmailBadge = document.getElementById("session-email-badge");
+const logoutBtn = document.getElementById("logout-btn");
+
+const ownerPanel = document.getElementById("owner-panel");
+const requestsPanel = document.getElementById("requests-panel");
 const ownerForm = document.getElementById("owner-form");
 const ownerResult = document.getElementById("owner-result");
 const writeMode = document.getElementById("write-mode");
 const importMode = document.getElementById("import-mode");
 const passwordWrap = document.getElementById("password-wrap");
 const fileInput = document.getElementById("file-input");
+
 const visitorEmpty = document.getElementById("visitor-empty");
 const visitorCard = document.getElementById("visitor-card");
 const requestList = document.getElementById("request-list");
 
 init();
 
-function init() {
-  bindModeButtons();
+async function init() {
+  bindAuthSwitches();
+  bindOwnerModeButtons();
   bindPasswordToggle();
   bindFileImport();
+  authForm.addEventListener("submit", handleAuthSubmit);
   ownerForm.addEventListener("submit", handleOwnerSubmit);
-  refreshRequestList();
-  if (state.activeDocumentId) {
-    loadSharedDocument(state.activeDocumentId);
-  }
+  logoutBtn.addEventListener("click", handleLogout);
+  syncAuthForm();
+  await loadSession();
 }
 
-function bindModeButtons() {
-  document.querySelectorAll(".mode-btn").forEach((button) => {
+function bindAuthSwitches() {
+  document.querySelectorAll("#role-switch .mode-btn").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.authRole = button.dataset.role;
+      document.querySelectorAll("#role-switch .mode-btn").forEach((item) => item.classList.remove("active"));
+      button.classList.add("active");
+      syncAuthForm();
+      renderLayout();
+    });
+  });
+
+  document.querySelectorAll("#auth-switch .mode-btn").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.authMode = button.dataset.authMode;
+      document.querySelectorAll("#auth-switch .mode-btn").forEach((item) => item.classList.remove("active"));
+      button.classList.add("active");
+      syncAuthForm();
+    });
+  });
+}
+
+function bindOwnerModeButtons() {
+  document.querySelectorAll('[data-mode]').forEach((button) => {
     button.addEventListener("click", () => {
       state.mode = button.dataset.mode;
-      document.querySelectorAll(".mode-btn").forEach((item) => item.classList.remove("active"));
+      document.querySelectorAll('[data-mode]').forEach((item) => item.classList.remove("active"));
       button.classList.add("active");
       writeMode.classList.toggle("hidden", state.mode !== "write");
       importMode.classList.toggle("hidden", state.mode !== "import");
@@ -54,10 +92,118 @@ function bindPasswordToggle() {
 }
 
 function bindFileImport() {
-  fileInput.addEventListener("change", async (event) => {
+  fileInput.addEventListener("change", (event) => {
     const [file] = event.target.files;
     state.importedFile = file || null;
   });
+}
+
+function syncAuthForm() {
+  const signupMode = state.authMode === "signup";
+  nameWrap.classList.toggle("hidden", !signupMode);
+  authSubmitBtn.textContent = signupMode ? "Create Account" : "Log In";
+}
+
+async function loadSession() {
+  const response = await fetch("/api/auth/me");
+  const data = await response.json();
+  state.currentUser = data.user || null;
+  renderLayout();
+}
+
+function renderLayout() {
+  const user = state.currentUser;
+  const isOwner = user?.role === "owner";
+  const isVisitor = user?.role === "visitor";
+
+  if (user) {
+    sessionHeading.textContent = `${user.name} is signed in`;
+    sessionCopy.textContent =
+      user.role === "owner"
+        ? "Owner dashboard is unlocked. You can create links and manage requests."
+        : "Visitor account is active. Open a shared link or request access to continue.";
+    sessionUserCard.classList.remove("hidden");
+    sessionRoleBadge.textContent = user.role === "owner" ? "Owner account" : "Visitor account";
+    sessionEmailBadge.textContent = user.email;
+  } else {
+    sessionHeading.textContent = "No active session";
+    sessionCopy.textContent = "Sign up or log in to unlock the owner dashboard or visitor document access.";
+    sessionUserCard.classList.add("hidden");
+  }
+
+  ownerPanel.classList.toggle("hidden", !isOwner);
+  requestsPanel.classList.toggle("hidden", !isOwner);
+
+  if (isOwner) {
+    refreshOwnerData();
+  } else {
+    requestList.innerHTML = `<div class="empty-state">Log in as an owner to manage access requests.</div>`;
+  }
+
+  renderVisitorState(isVisitor);
+}
+
+function renderVisitorState(isVisitor) {
+  if (!state.activeDocumentId) {
+    visitorEmpty.classList.remove("hidden");
+    visitorCard.classList.add("hidden");
+    visitorEmpty.textContent = isVisitor
+      ? "Open a generated link to view the shared document here."
+      : "Open a generated link and log in with a visitor account to continue.";
+    return;
+  }
+
+  if (!isVisitor && state.currentUser?.role !== "owner") {
+    visitorEmpty.classList.remove("hidden");
+    visitorCard.classList.add("hidden");
+    visitorEmpty.textContent = "This shared document needs a visitor account. Sign up or log in as visitor.";
+    return;
+  }
+
+  loadSharedDocument(state.activeDocumentId);
+}
+
+async function handleAuthSubmit(event) {
+  event.preventDefault();
+
+  const name = document.getElementById("auth-name").value.trim();
+  const email = document.getElementById("auth-email").value.trim();
+  const password = document.getElementById("auth-password").value;
+  const endpoint = state.authMode === "signup" ? "/api/auth/signup" : "/api/auth/login";
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      role: state.authRole,
+      name,
+      email,
+      password
+    })
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    showAuthMessage(data.error || "Unable to continue.", true);
+    return;
+  }
+
+  authForm.reset();
+  state.currentUser = data.user;
+  showAuthMessage(
+    state.authMode === "signup"
+      ? `Account created as ${state.authRole}.`
+      : `Logged in as ${state.authRole}.`
+  );
+  renderLayout();
+}
+
+async function handleLogout() {
+  await fetch("/api/auth/logout", { method: "POST" });
+  state.currentUser = null;
+  visitorCard.classList.add("hidden");
+  ownerResult.classList.add("hidden");
+  renderLayout();
 }
 
 async function handleOwnerSubmit(event) {
@@ -118,12 +264,13 @@ async function handleOwnerSubmit(event) {
     data.document.downloadMode === "with-password"
       ? `<div class="password-note"><strong>Download passkey</strong><code>${escapeHtml(password)}</code></div>`
       : "";
+
   ownerResult.classList.remove("hidden");
   ownerResult.innerHTML = `
     <strong>Share link ready</strong>
-    <p>Your document is saved. Share this link with visitors.</p>
+    <p>Your document is saved. Share this link with visitors who have visitor accounts.</p>
     <div class="badge-row">
-      <span class="badge">${data.document.accessType === "restricted" ? "Restricted access" : "Anyone can open"}</span>
+      <span class="badge">${data.document.accessType === "restricted" ? "Restricted access" : "Visitor login access"}</span>
       <span class="badge warn">${data.document.downloadMode === "with-password" ? "Password needed for download" : "Download without password"}</span>
     </div>
     <div class="link-box">
@@ -131,7 +278,6 @@ async function handleOwnerSubmit(event) {
       <button class="secondary-btn" type="button" id="copy-link-btn">Copy Link</button>
     </div>
     ${passwordNote}
-    ${data.document.downloadMode === "with-password" ? `<p class="meta">Share the passkey separately only with people who should be allowed to download.</p>` : ""}
   `;
 
   document.getElementById("copy-link-btn").addEventListener("click", async () => {
@@ -142,113 +288,14 @@ async function handleOwnerSubmit(event) {
   ownerForm.reset();
   state.importedFile = null;
   passwordWrap.classList.add("hidden");
-  refreshRequestList();
+  await refreshOwnerData();
 }
 
-async function loadSharedDocument(id) {
-  const response = await fetch(`/api/documents/${id}`);
-  const data = await response.json();
-  if (!response.ok) {
-    visitorEmpty.textContent = data.error || "Unable to load this shared document.";
+async function refreshOwnerData() {
+  if (state.currentUser?.role !== "owner") {
     return;
   }
 
-  visitorEmpty.classList.add("hidden");
-  visitorCard.classList.remove("hidden");
-  state.activeDocumentMeta = data;
-  state.approvedEmail = "";
-
-  const basePreview = `
-    <div class="doc-preview">
-      <strong>${escapeHtml(data.title)}</strong>
-      <p>${escapeHtml(data.description || "No description provided.")}</p>
-      <div class="badge-row">
-        <span class="badge">${data.accessType === "restricted" ? "Restricted access" : "Open link access"}</span>
-        <span class="badge warn">${data.downloadMode === "with-password" ? "Password download" : "Direct download"}</span>
-      </div>
-    </div>
-  `;
-
-  if (data.accessType === "restricted") {
-    visitorCard.innerHTML = `
-      ${basePreview}
-      <div class="stack">
-        <p class="meta">This document is restricted. Visitors need owner approval before opening the file.</p>
-        <label>
-          Enter your email
-          <input type="email" id="request-email" placeholder="visitor@example.com" />
-        </label>
-        <div class="action-row">
-          <button class="secondary-btn" type="button" id="request-btn">Request Access</button>
-          <button class="ghost-btn" type="button" id="check-btn">Check Approval</button>
-        </div>
-        <div id="restricted-zone" class="stack"></div>
-        <p id="visitor-message" class="meta"></p>
-      </div>
-    `;
-
-    const tryUnlock = async () => {
-      const email = document.getElementById("request-email").value.trim();
-      if (!email) {
-        showVisitorMessage("Enter your email to continue.", true);
-        return;
-      }
-
-      const statusResponse = await fetch(
-        `/api/access-status?documentId=${encodeURIComponent(id)}&email=${encodeURIComponent(email)}`
-      );
-      const statusData = await statusResponse.json();
-
-      if (statusData.status === "approved") {
-        state.approvedEmail = email;
-        showVisitorMessage("Access approved. You can download the document now.");
-        await renderProtectedExperience(id, data, email);
-      } else if (statusData.status === "pending") {
-        showVisitorMessage("Your request is still pending owner approval.", true);
-      } else if (statusData.status === "rejected") {
-        showVisitorMessage("Owner rejected this access request.", true);
-      } else {
-        showVisitorMessage("No access request found for this email yet.", true);
-      }
-    };
-
-    document.getElementById("request-btn").addEventListener("click", async () => {
-      const email = document.getElementById("request-email").value.trim();
-      if (!email) {
-        showVisitorMessage("Please enter your email before sending the request.", true);
-        return;
-      }
-
-      const reqResponse = await fetch("/api/requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ documentId: id, email })
-      });
-
-      const reqData = await reqResponse.json();
-      if (!reqResponse.ok) {
-        showVisitorMessage(reqData.error || "Unable to submit access request.", true);
-        return;
-      }
-
-      showVisitorMessage(reqData.message || "Access request sent to the owner. Use Check Approval after approval.");
-      refreshRequestList();
-    });
-
-    document.getElementById("check-btn").addEventListener("click", tryUnlock);
-    return;
-  }
-
-  visitorCard.innerHTML = `
-    ${basePreview}
-    <p class="meta">This link is open to anyone with the URL.</p>
-    <div id="restricted-zone" class="stack"></div>
-    <p id="visitor-message" class="meta"></p>
-  `;
-  await renderProtectedExperience(id, data, "");
-}
-
-async function refreshRequestList() {
   const response = await fetch("/api/documents");
   const data = await response.json();
   const requests = data.requests || [];
@@ -263,6 +310,7 @@ async function refreshRequestList() {
       (request) => `
         <article class="request-item">
           <h3>${escapeHtml(request.documentTitle)}</h3>
+          <p><strong>Visitor:</strong> ${escapeHtml(request.requesterName || "Visitor")}</p>
           <p><strong>Email:</strong> ${escapeHtml(request.email)}</p>
           <p><strong>Status:</strong> ${escapeHtml(request.status)}</p>
           <p class="meta">${new Date(request.createdAt).toLocaleString()}</p>
@@ -284,11 +332,200 @@ async function refreshRequestList() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status })
       });
+
       if (response.ok) {
-        refreshRequestList();
+        await refreshOwnerData();
       }
     });
   });
+}
+
+async function loadSharedDocument(id) {
+  const response = await fetch(`/api/documents/${id}`);
+  const data = await response.json();
+
+  visitorEmpty.classList.add("hidden");
+  visitorCard.classList.remove("hidden");
+
+  if (!response.ok) {
+    visitorCard.innerHTML = `<div class="empty-state">${escapeHtml(data.error || "Unable to load this shared document.")}</div>`;
+    return;
+  }
+
+  state.activeDocumentMeta = data;
+
+  const basePreview = `
+    <div class="doc-preview">
+      <strong>${escapeHtml(data.title)}</strong>
+      <p>${escapeHtml(data.description || "No description provided.")}</p>
+      <div class="badge-row">
+        <span class="badge">${data.accessType === "restricted" ? "Restricted access" : "Logged-in visitor access"}</span>
+        <span class="badge warn">${data.downloadMode === "with-password" ? "Password download" : "Direct download"}</span>
+      </div>
+      <p class="meta">Shared by ${escapeHtml(data.ownerName || "Owner")}</p>
+    </div>
+  `;
+
+  if (!state.currentUser) {
+    visitorCard.innerHTML = `${basePreview}<div class="empty-state">Please log in with a visitor account to continue.</div>`;
+    return;
+  }
+
+  if (state.currentUser.role === "owner") {
+    if (state.currentUser.id === data.ownerId) {
+      visitorCard.innerHTML = `
+        ${basePreview}
+        <p class="meta">You are the owner of this document. Owner preview is available below.</p>
+        <div id="restricted-zone" class="stack"></div>
+        <p id="visitor-message" class="meta"></p>
+      `;
+      await renderProtectedExperience(id, data);
+      return;
+    }
+
+    visitorCard.innerHTML = `${basePreview}<div class="empty-state">Log in with a visitor account to open another owner's shared link.</div>`;
+    return;
+  }
+
+  if (data.accessType === "restricted") {
+    visitorCard.innerHTML = `
+      ${basePreview}
+      <div class="stack">
+        <p class="meta">This document is restricted. Request access with your visitor account email.</p>
+        <div class="auth-status-inline">
+          <span class="badge">${escapeHtml(state.currentUser.email)}</span>
+        </div>
+        <div class="action-row">
+          <button class="secondary-btn" type="button" id="request-btn">Request Access</button>
+          <button class="ghost-btn" type="button" id="check-btn">Check Approval</button>
+        </div>
+        <div id="restricted-zone" class="stack"></div>
+        <p id="visitor-message" class="meta"></p>
+      </div>
+    `;
+
+    document.getElementById("request-btn").addEventListener("click", async () => {
+      const reqResponse = await fetch("/api/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ documentId: id })
+      });
+
+      const reqData = await reqResponse.json();
+      if (!reqResponse.ok) {
+        showVisitorMessage(reqData.error || "Unable to submit access request.", true);
+        return;
+      }
+
+      showVisitorMessage(reqData.message || "Access request sent to the owner.");
+    });
+
+    document.getElementById("check-btn").addEventListener("click", async () => {
+      const statusResponse = await fetch(`/api/access-status?documentId=${encodeURIComponent(id)}`);
+      const statusData = await statusResponse.json();
+
+      if (statusData.status === "approved") {
+        showVisitorMessage("Access approved. You can now preview and download the document.");
+        await renderProtectedExperience(id, data);
+      } else if (statusData.status === "pending") {
+        showVisitorMessage("Your request is still pending owner approval.", true);
+      } else if (statusData.status === "rejected") {
+        showVisitorMessage("Owner rejected this access request.", true);
+      } else {
+        showVisitorMessage("Send a request first, then check again after owner approval.", true);
+      }
+    });
+    return;
+  }
+
+  visitorCard.innerHTML = `
+    ${basePreview}
+    <p class="meta">This document is open for logged-in visitor accounts.</p>
+    <div id="restricted-zone" class="stack"></div>
+    <p id="visitor-message" class="meta"></p>
+  `;
+  await renderProtectedExperience(id, data);
+}
+
+async function renderProtectedExperience(id, data) {
+  await renderPreviewZone(id);
+  renderDownloadZone(id, data);
+}
+
+async function renderPreviewZone(id) {
+  const zone = document.getElementById("restricted-zone");
+  if (!zone) {
+    return;
+  }
+
+  zone.innerHTML = `<div class="empty-state">Loading document preview...</div>`;
+  const response = await fetch(`/api/documents/${id}/content`);
+  const payload = await response.json();
+
+  if (!response.ok) {
+    zone.innerHTML = `<div class="empty-state">${escapeHtml(payload.error || "Unable to load document preview.")}</div>`;
+    return;
+  }
+
+  zone.innerHTML = buildPreviewMarkup(payload.preview);
+}
+
+function renderDownloadZone(id, data) {
+  const zone = document.getElementById("restricted-zone");
+  if (!zone) {
+    return;
+  }
+
+  zone.insertAdjacentHTML(
+    "beforeend",
+    `
+      <div class="stack">
+        ${
+          data.downloadMode === "with-password"
+            ? `
+              <label>
+                Download password
+                <input type="password" id="download-password" placeholder="Enter the shared passkey" />
+              </label>
+            `
+            : ""
+        }
+        <button class="primary-btn" type="button" id="download-btn">Download Document</button>
+      </div>
+    `
+  );
+
+  document.getElementById("download-btn").addEventListener("click", async () => {
+    const passwordField = document.getElementById("download-password");
+    const password = passwordField ? passwordField.value : "";
+    const params = new URLSearchParams();
+    if (password) {
+      params.set("password", password);
+    }
+
+    const response = await fetch(`/api/download/${id}${params.toString() ? `?${params}` : ""}`);
+    if (!response.ok) {
+      const payload = await response.json();
+      showVisitorMessage(payload.error || "Download failed.", true);
+      return;
+    }
+
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = state.activeDocumentMeta?.fileName || "document";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(objectUrl);
+    showVisitorMessage("Download started.");
+  });
+}
+
+function showAuthMessage(message, isError = false) {
+  authMessage.classList.remove("hidden");
+  authMessage.innerHTML = `<strong>${isError ? "Action needed" : "Update"}</strong><p>${escapeHtml(message)}</p>`;
 }
 
 function showOwnerMessage(message, isError = false) {
@@ -302,85 +539,6 @@ function showVisitorMessage(message, isError = false) {
     node.textContent = message;
     node.style.color = isError ? "#a33d2a" : "#2d7f5e";
   }
-}
-
-async function renderProtectedExperience(id, data, email) {
-  await renderPreviewZone(id, email);
-  renderDownloadZone(id, data, email);
-}
-
-async function renderPreviewZone(id, email) {
-  const zone = document.getElementById("restricted-zone");
-  if (!zone) {
-    return;
-  }
-
-  zone.innerHTML = `<div class="empty-state">Loading document preview...</div>`;
-
-  const query = email ? `?email=${encodeURIComponent(email)}` : "";
-  const response = await fetch(`/api/documents/${id}/content${query}`);
-  const payload = await response.json();
-
-  if (!response.ok) {
-    zone.innerHTML = `<div class="empty-state">${escapeHtml(payload.error || "Unable to load document preview.")}</div>`;
-    return;
-  }
-
-  zone.innerHTML = buildPreviewMarkup(payload.preview);
-}
-
-function renderDownloadZone(id, data, email) {
-  const zone = document.getElementById("restricted-zone");
-  if (!zone) {
-    return;
-  }
-
-  zone.insertAdjacentHTML("beforeend", `
-    <div class="stack">
-      ${
-        data.downloadMode === "with-password"
-          ? `
-            <label>
-              Download password
-              <input type="password" id="download-password" placeholder="Enter the shared passkey" />
-            </label>
-          `
-          : ""
-      }
-      <button class="primary-btn" type="button" id="download-btn">Download Document</button>
-    </div>
-  `);
-
-  document.getElementById("download-btn").addEventListener("click", async () => {
-    const passwordField = document.getElementById("download-password");
-    const password = passwordField ? passwordField.value : "";
-    const params = new URLSearchParams();
-    if (password) {
-      params.set("password", password);
-    }
-    if (email) {
-      params.set("email", email);
-    }
-    const query = params.toString();
-    const response = await fetch(`/api/download/${id}${query ? `?${query}` : ""}`);
-
-    if (!response.ok) {
-      const data = await response.json();
-      showVisitorMessage(data.error || "Download failed.", true);
-      return;
-    }
-
-    const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = objectUrl;
-    anchor.download = data.fileName || state.activeDocumentMeta?.fileName || "document";
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(objectUrl);
-    showVisitorMessage("Download started.");
-  });
 }
 
 function fileToPayload(file) {
