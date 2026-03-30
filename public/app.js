@@ -101,6 +101,7 @@ function bindFileImport() {
 function syncAuthForm() {
   const signupMode = state.authMode === "signup";
   nameWrap.classList.toggle("hidden", !signupMode);
+  document.getElementById("role-switch").classList.toggle("hidden", !signupMode);
   authSubmitBtn.textContent = signupMode ? "Create Account" : "Log In";
 }
 
@@ -193,7 +194,7 @@ async function handleAuthSubmit(event) {
   showAuthMessage(
     state.authMode === "signup"
       ? `Account created as ${state.authRole}.`
-      : `Logged in as ${state.authRole}.`
+      : `Logged in as ${data.user.role}.`
   );
   renderLayout();
 }

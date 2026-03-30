@@ -2,6 +2,12 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+let nodemailer = null;
+try {
+  nodemailer = require("nodemailer");
+} catch {
+  nodemailer = null;
+}
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -10,6 +16,9 @@ const DB_PATH = path.join(DATA_DIR, "db.json");
 const PORT = process.env.PORT || 3000;
 const SESSION_COOKIE = "docgate_session";
 const SESSION_DURATION_MS = 1000 * 60 * 60 * 24 * 7;
+const MAIL_FROM = process.env.SMTP_FROM || process.env.SMTP_USER || "";
+
+const mailTransport = createMailTransport();
 
 ensureDataStore();
 
@@ -78,8 +87,7 @@ const server = http.createServer(async (req, res) => {
 
     const email = (body.email || "").trim().toLowerCase();
     const password = body.password || "";
-    const role = body.role === "owner" ? "owner" : "visitor";
-    const user = db.users.find((item) => item.email === email && item.role === role);
+    const user = db.users.find((item) => item.email === email);
 
     if (!user || user.passwordHash !== hashValue(password)) {
       return sendJson(res, 401, { error: "Invalid login credentials." });
@@ -283,8 +291,19 @@ const server = http.createServer(async (req, res) => {
       createdAt: new Date().toISOString()
     });
     saveDb(db);
+    const ownerUser = db.users.find((user) => user.id === doc.ownerId) || null;
+    const emailSent = await notifyOwnerAboutAccessRequest({
+      ownerUser,
+      doc,
+      requester: currentUser,
+      requestUrl: `${getBaseUrl(req)}/?doc=${doc.id}`
+    });
 
-    return sendJson(res, 201, { message: "Access request submitted to owner." });
+    return sendJson(res, 201, {
+      message: emailSent
+        ? "Access request submitted to owner and email notification sent."
+        : "Access request submitted to owner."
+    });
   }
 
   if (req.method === "PATCH" && url.pathname.startsWith("/api/requests/")) {
@@ -503,6 +522,52 @@ function createSession(db, userId) {
   };
   db.sessions.unshift(session);
   return session;
+}
+
+function createMailTransport() {
+  if (!nodemailer || !process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    return null;
+  }
+
+  return nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: Number(process.env.SMTP_PORT || 587),
+    secure: String(process.env.SMTP_SECURE || "").toLowerCase() === "true",
+    auth: {
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS
+    }
+  });
+}
+
+async function notifyOwnerAboutAccessRequest({ ownerUser, doc, requester, requestUrl }) {
+  if (!mailTransport || !ownerUser?.email || !MAIL_FROM) {
+    return false;
+  }
+
+  const subject = `New access request for "${doc.title}"`;
+  const text = [
+    `Hello ${ownerUser.name || "Owner"},`,
+    "",
+    `${requester.name} (${requester.email}) requested access to your document "${doc.title}".`,
+    "",
+    `Open your dashboard or use this link: ${requestUrl}`,
+    "",
+    "Approve or reject the request from your owner dashboard."
+  ].join("\n");
+
+  try {
+    await mailTransport.sendMail({
+      from: MAIL_FROM,
+      to: ownerUser.email,
+      subject,
+      text
+    });
+    return true;
+  } catch (error) {
+    console.error("Failed to send owner notification email:", error.message);
+    return false;
+  }
 }
 
 function setSessionCookie(res, sessionId) {
