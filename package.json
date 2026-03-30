@@ -1,0 +1,9 @@
+{
+  "name": "document-share-app",
+  "version": "1.0.0",
+  "description": "Local document sharing website with restricted access and password protected downloads.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

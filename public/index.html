@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DocGate Share</title>
+    <link rel="stylesheet" href="/public/styles.css" />
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">Secure Document Sharing</p>
+          <h1>Create, import, share, and protect documents with a single link.</h1>
+          <p class="hero-copy">
+            Owners can choose open access or restricted requests, then decide whether downloads need a password.
+          </p>
+        </div>
+        <div class="hero-card">
+          <p>Flow</p>
+          <ol>
+            <li>Create or import a document</li>
+            <li>Choose access and download protection</li>
+            <li>Generate a share link</li>
+            <li>Visitors open, request, and download</li>
+          </ol>
+        </div>
+      </header>
+
+      <main class="layout">
+        <section class="panel owner-panel">
+          <div class="section-title">
+            <h2>Owner Dashboard</h2>
+            <span>Create a new document link</span>
+          </div>
+
+          <form id="owner-form" class="stack">
+            <label>
+              Document title
+              <input type="text" id="title" placeholder="Project Agreement" required />
+            </label>
+
+            <label>
+              Short description
+              <textarea id="description" rows="3" placeholder="Optional note for visitors"></textarea>
+            </label>
+
+            <div class="mode-switch">
+              <button type="button" class="mode-btn active" data-mode="write">Create here</button>
+              <button type="button" class="mode-btn" data-mode="import">Import file</button>
+            </div>
+
+            <div id="write-mode" class="stack">
+              <label>
+                Document content
+                <textarea id="content" rows="10" placeholder="Type the document here..."></textarea>
+              </label>
+            </div>
+
+            <div id="import-mode" class="stack hidden">
+              <label>
+                Upload document
+                <input type="file" id="file-input" />
+              </label>
+              <p class="hint">Text, PDF, image, or other file types can be shared.</p>
+            </div>
+
+            <div class="grid two">
+              <fieldset>
+                <legend>Who can access the link?</legend>
+                <label class="option-card">
+                  <input type="radio" name="accessType" value="anyone" checked />
+                  <span>Anyone with the link can open directly</span>
+                </label>
+                <label class="option-card">
+                  <input type="radio" name="accessType" value="restricted" />
+                  <span>Visitors must enter email and request access</span>
+                </label>
+              </fieldset>
+
+              <fieldset>
+                <legend>How should download work?</legend>
+                <label class="option-card">
+                  <input type="radio" name="downloadMode" value="without-password" checked />
+                  <span>Download without password</span>
+                </label>
+                <label class="option-card">
+                  <input type="radio" name="downloadMode" value="with-password" />
+                  <span>Ask password while sharing and during download</span>
+                </label>
+              </fieldset>
+            </div>
+
+            <label id="password-wrap" class="hidden">
+              Download password
+              <input type="password" id="password" placeholder="Enter download password" />
+            </label>
+
+            <button class="primary-btn" type="submit">Generate Share Link</button>
+          </form>
+
+          <div id="owner-result" class="result hidden"></div>
+        </section>
+
+        <section class="panel visitor-panel">
+          <div class="section-title">
+            <h2>Shared Document</h2>
+            <span>Opens automatically when a document link is used</span>
+          </div>
+
+          <div id="visitor-empty" class="empty-state">
+            Open a generated link to view the shared document experience here.
+          </div>
+
+          <div id="visitor-card" class="hidden stack"></div>
+        </section>
+      </main>
+
+      <section class="panel requests-panel">
+        <div class="section-title">
+          <h2>Owner Access Requests</h2>
+          <span>Restricted document requests appear here</span>
+        </div>
+        <div id="request-list" class="request-list"></div>
+      </section>
+    </div>
+
+    <script src="/public/app.js"></script>
+  </body>
+  </html>

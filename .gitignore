@@ -1,0 +1,10 @@
+node_modules/
+server.out.log
+server.err.log
+.env
+.DS_Store
+.codex/
+
+# Keep the data folder in git, but not runtime document contents
+data/*.json
+!data/db.json
